@@ -1,7 +1,9 @@
 from .authentification import CustomUser
 from .bureau import Bureau
-from .roles import Roles,RoleBureau,RoleCellure    # On importe la classe Role depuis le fichier Roles.py
+from .roles import Roles
 from .cellule import Cellule
-from .dossier import Dossier,EtatAvancement
-from .document import Document
+from .dossier import Dossier
+from .dossier import Dossier
+from .etats import EtatAvancement
+from .notes import Document
 from .cellule import Cellule
