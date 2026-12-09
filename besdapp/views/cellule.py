@@ -1,44 +1,91 @@
-from django.db.models import F , Q, Count
+from django.db.models import Count, Q
 from rest_framework import viewsets
-from besdapp.models import Cellule,CustomUser,Dossier
-from besdapp.serializer import CelluleSerializer,CustomUserSerializer,DossierSerializer
 from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+
+from besdapp.models import Cellule, CustomUser, Dossier
+from besdapp.permissions import (
+    EstSuperUser,
+    get_cellules_visibles,
+)
+
+from besdapp.serializer import (
+    CelluleSerializer,
+    CustomUserSerializer,
+    DossierSerializer,
+)
+
+STATUTS = {
+    "tot_return": "RETURN",
+    "tot_assign": "ASSIGN",
+    "tot_send": "SEND",
+    "tot_recu": "RECU",
+    "tot_en_cours": "IN PROCESSING",
+    "tot_valide": "VALIDATED",
+    "tot_rejete": "REJECT",
+    "tot_en_validation": "IN_VALIDATION",
+    "tot_archive": "ARCHIVED",
+}
+DOSSIERS = "roles__user__dossiers_assignes"
 
 
 class CelluleViewSet(viewsets.ModelViewSet):
-    queryset = Cellule.objects.all()
     serializer_class = CelluleSerializer
-    
-    
-    @action(detail=True, methods=['get'])
-    def user_cellul_role(self, request , pk=None):
-        usercellulrol=CustomUser.objects.filter(user_role__role_cellule__cellule__nom_cellule__isnull=False).annotate(nom_role=F('user_role__nom_role'),nom_cellule=F('user_role__role_cellule__cellule__nom_cellule'))
-        serializer=CustomUserSerializer(usercellulrol, many=True)
-        return Response(serializer.data)
-    
-    
-    @action(detail=True, methods=['get'])
-    def All_doss_cellule(self,request ,pk=None):
-        doss_cellule=Dossier.objects.filter(dossier__user_actual__user_role__role_cellule__cellule__nom_cellule__isnull=False).annotate(dossiers=F('dossier__user_actual'),nom_cellule=F('dossier__user_actual__user_role__role_cellule__cellule__nom_cellule'))
-        serializer=DossierSerializer(doss_cellule, many=True)
-        return Response(serializer.data)
-    
-    @action(detail=True, methods=['get'])
-    def stat_cel(self,request,pk=None):
-        tot_cellule=Cellule.objects.annotate(tot_doss_cel=Count('cellule_role__role__user__dossiers_assignes__dossier',distinct=True),
-                                 tot_return=Count('cellule_role__role__user__dossiers_assignes__dossier',filter=Q(cellule_role__role__user__dossiers_assignes__status='RETURN'),distinct=True),
-                                 tot_assign=Count('cellule_role__role__user__dossiers_assignes__dossier',filter=Q(cellule_role__role__user__dossiers_assignes__status='ASSIGN'),distinct=True),
-                                 tot_send=Count('cellule_role__role__user__dossiers_assignes__dossier',filter=Q(cellule_role__role__user__dossiers_assignes__status='SEND'),distinct=True),
-                                 tot_recu=Count('cellule_role__role__user__dossiers_assignes__dossier',filter=Q(cellule_role__role__user__dossiers_assignes__status='RECU'),distinct=True),
-                                 tot_en_cours=Count('cellule_role__role__user__dossiers_assignes__dossier',filter=Q(cellule_role__role__user__dossiers_assignes__status='IN PROCESSING'),distinct=True),
-                                 tot_valide=Count('cellule_role__role__user__dossiers_assignes__dossier',filter=Q(cellule_role__role__user__dossiers_assignes__status='VALIDATED'),distinct=True),
-                                 tot_rejete=Count('cellule_role__role__user__dossiers_assignes__dossier',filter=Q(cellule_role__role__user__dossiers_assignes__status='REJECT'),distinct=True),
-                                 tot_en_validation=Count('cellule_role__role__user__dossiers_assignes__dossier',filter=Q(cellule_role__role__user__dossiers_assignes__status='IN_VALIDATION'),distinct=True),
-                                 tot_archive=Count('cellule_role__role__user__dossiers_assignes__dossier',filter=Q(cellule_role__role__user__dossiers_assignes__status='ARCHIVED'),distinct=True),
-                                )
-        
-        serializer=CelluleSerializer(tot_cellule, many=True)
-        return Response(serializer.data)
-        # for a in tot_cellule:
-        #     print(f"Cellule:{a.nom_cellule}|nbre des dossiers:{a.tot_doss_cel}")
+
+    def get_permissions(self):
+        if self.action in (
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+        ):
+            return [EstSuperUser()]
+        return [IsAuthenticated()]
+
+    def get_queryset(self):
+        return (
+            get_cellules_visibles(self.request.user)
+            .select_related("bureau")
+            .order_by("id")
+        )
+
+    @action(detail=True, methods=["get"])
+    def user_cellul_role(self, request, pk=None):
+        cellule = self.get_object()
+        users = (
+            CustomUser.objects.filter(user_role__cellule=cellule)
+            .select_related("user_role__bureau", "user_role__cellule")
+            .order_by("id")
+        )
+        return Response(CustomUserSerializer(users, many=True).data)
+
+    @action(detail=True, methods=["get"])
+    def All_doss_cellule(self, request, pk=None):
+        cellule = self.get_object()
+        dossiers = Dossier.objects.filter(
+            dossier__user_actual__user_role__cellule=cellule
+        ).distinct()
+        return Response(DossierSerializer(dossiers, many=True).data)
+
+    @action(detail=False, methods=["get"])
+    def stat_cel(self, request):
+        annotations = {
+            champ: Count(
+                f"{DOSSIERS}__dossier",
+                filter=Q(**{f"{DOSSIERS}__status": statut}),
+                distinct=True,
+            )
+            for champ, statut in STATUTS.items()
+        }
+        qs = (
+            self.get_queryset()
+            .annotate(
+                tot_doss_cel=Count(f"{DOSSIERS}__dossier", distinct=True),
+                **annotations,
+            )
+            .values(
+                "id", "nom_cellule", "code_cellule", "tot_doss_cel", *STATUTS.keys()
+            )
+        )
+        return Response(list(qs))

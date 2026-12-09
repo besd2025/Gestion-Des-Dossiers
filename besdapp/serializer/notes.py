@@ -1,6 +1,7 @@
 from rest_framework import serializers
-from besdapp.models.document import Document,EtatAvancement
-from .etatavancement import EtatSerializer
+from besdapp.models.notes import Document, EtatAvancement
+from .etats import EtatAvancementSerializer
+
 
 class DocumentSerializer(serializers.ModelSerializer):
     state = serializers.PrimaryKeyRelatedField(
@@ -9,9 +10,10 @@ class DocumentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Document
-        fields = ['id', 'state', 'fichier', 'created_at', 'updated_at']
+        fields = ["id", "state", "fichier", "created_at", "updated_at"]
         read_only_fields = ["id", "created_at", "updated_at"]
-        
+
+
 class DocumentCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Document
